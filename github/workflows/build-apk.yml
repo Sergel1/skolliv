@@ -1,0 +1,85 @@
+name: Build Skolliv APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: skolliv-latest-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and Publish APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Make Gradle executable
+        run: chmod +x gradlew
+
+      - name: Build release APK
+        run: ./gradlew assembleRelease --stacktrace
+
+      - name: Locate and rename APK
+        shell: bash
+        run: |
+          mkdir -p release-output
+
+          APK=$(find app/build/outputs/apk/release \
+            -maxdepth 1 -name "*.apk" \
+            ! -name "*unsigned*" \
+            | head -n 1)
+
+          if [ -z "$APK" ]; then
+            echo "No signed release APK found."
+            exit 1
+          fi
+
+          cp "$APK" release-output/skolliv-latest.apk
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: skolliv-apk
+          path: release-output/skolliv-latest.apk
+
+      - name: Publish latest GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          git fetch --tags --force
+
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest \
+              release-output/skolliv-latest.apk \
+              --clobber
+          else
+            if git rev-parse refs/tags/latest >/dev/null 2>&1; then
+              gh release create latest \
+                release-output/skolliv-latest.apk \
+                --title "Skolliv Latest" \
+                --notes "Latest Android APK build."
+            else
+              gh release create latest \
+                release-output/skolliv-latest.apk \
+                --target "$GITHUB_SHA" \
+                --title "Skolliv Latest" \
+                --notes "Latest Android APK build."
+            fi
+          fi
